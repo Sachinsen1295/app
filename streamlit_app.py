@@ -13,6 +13,10 @@ import json
 # Load environment variables
 load_dotenv('.env')
 
+# Configuration
+MIN_SIMILARITY_THRESHOLD = float(os.environ.get('MIN_SIMILARITY_THRESHOLD', 40))  # 40% minimum
+MAX_RESULTS = int(os.environ.get('MAX_RESULTS', 20))
+
 # Page config
 st.set_page_config(
     page_title="News Search Assistant",
@@ -77,6 +81,21 @@ st.markdown("""
         font-weight: bold;
     }
     
+    .similarity-high {
+        background: #d4edda;
+        color: #155724;
+    }
+    
+    .similarity-medium {
+        background: #fff3cd;
+        color: #856404;
+    }
+    
+    .similarity-low {
+        background: #f8d7da;
+        color: #721c24;
+    }
+    
     .stButton > button {
         background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
         border: none;
@@ -100,6 +119,16 @@ st.markdown("""
         padding: 1rem;
         border-radius: 5px;
         border: 1px solid #f5c6cb;
+    }
+    
+    .similarity-filter-info {
+        background: #e3f2fd;
+        color: #1565c0;
+        padding: 0.8rem;
+        border-radius: 5px;
+        border: 1px solid #bbdefb;
+        margin-bottom: 1rem;
+        font-size: 0.9rem;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -160,8 +189,8 @@ def get_mysql_connection():
         st.error(f"MySQL connection error: {e}")
         return None
 
-def search_news(query, limit=10):
-    """Search news using vector similarity"""
+def search_news(query, limit=MAX_RESULTS):
+    """Search news using vector similarity with minimum threshold filtering"""
     model, chroma_client = load_models()
     
     if not model or not chroma_client:
@@ -177,18 +206,53 @@ def search_news(query, limit=10):
         # Generate query embedding
         query_embedding = model.encode([query]).tolist()
         
-        # Search similar documents
+        # Search similar documents (get more results for filtering)
         results = collection.query(
             query_embeddings=query_embedding,
-            n_results=limit,
+            n_results=min(limit * 3, 100),  # Get more results to filter
             include=['documents', 'metadatas', 'distances']
         )
         
-        return results
+        # Filter results by similarity threshold
+        filtered_results = {
+            'documents': [[]],
+            'metadatas': [[]],
+            'distances': [[]]
+        }
+        
+        if results and len(results['documents'][0]) > 0:
+            for i, (doc, metadata, distance) in enumerate(zip(
+                results['documents'][0], 
+                results['metadatas'][0], 
+                results['distances'][0]
+            )):
+                # Calculate similarity score (1 - distance for cosine similarity)
+                similarity = max(0, (1 - distance) * 100)
+                
+                # Only include results above minimum threshold
+                if similarity >= MIN_SIMILARITY_THRESHOLD:
+                    filtered_results['documents'][0].append(doc)
+                    filtered_results['metadatas'][0].append(metadata)
+                    filtered_results['distances'][0].append(distance)
+                    
+                    # Stop when we have enough results
+                    if len(filtered_results['documents'][0]) >= limit:
+                        break
+        
+        return filtered_results
         
     except Exception as e:
         st.error(f"Search error: {e}")
         return []
+
+def get_similarity_class(similarity):
+    """Get CSS class based on similarity score"""
+    if similarity >= 80:
+        return "similarity-high"
+    elif similarity >= 60:
+        return "similarity-medium"
+    else:
+        return "similarity-low"
 
 def format_date(date_str):
     """Format date string for display"""
@@ -205,16 +269,20 @@ def format_date(date_str):
 
 def main():
     # Header
-    st.markdown("""
+    st.markdown(f"""
     <div class="main-header">
         <h1>🔍 News Search Assistant</h1>
-        <p>Intelligent semantic search powered by AI vectors</p>
+        <p>Intelligent semantic search with {MIN_SIMILARITY_THRESHOLD}% minimum relevance threshold</p>
     </div>
     """, unsafe_allow_html=True)
     
     # Sidebar for settings
     with st.sidebar:
         st.header("⚙️ Settings")
+        
+        # Display current threshold
+        st.info(f"**Minimum Similarity:** {MIN_SIMILARITY_THRESHOLD}%")
+        st.info(f"**Max Results:** {MAX_RESULTS}")
         
         # Database status
         st.subheader("📊 Database Status")
@@ -262,16 +330,24 @@ def main():
     
     st.markdown('</div>', unsafe_allow_html=True)
     
+    # Similarity threshold info
+    st.markdown(f"""
+    <div class="similarity-filter-info">
+        📊 <strong>Smart Filtering:</strong> Only showing results with <strong>{MIN_SIMILARITY_THRESHOLD}%+</strong> similarity. 
+        Higher scores = more relevant results. Scores: 80%+ (Excellent), 60-79% (Good), 40-59% (Fair)
+    </div>
+    """, unsafe_allow_html=True)
+    
     # Search examples
-    st.markdown("**Try these searches:** `DLF court case` • `illegal construction` • `property dispute` • `government policy`")
+    st.markdown("**Try these searches:** `DLF court case` • `illegal construction` • `property dispute` • `government policy` • `environmental violations`")
     
     # Perform search
     if search_clicked and query:
         with st.spinner("🔍 Searching through news articles..."):
-            results = search_news(query, limit=20)
+            results = search_news(query, limit=MAX_RESULTS)
             
             if results and len(results['documents'][0]) > 0:
-                st.success(f"Found {len(results['documents'][0])} relevant articles")
+                st.success(f"Found {len(results['documents'][0])} highly relevant articles (≥{MIN_SIMILARITY_THRESHOLD}% similarity)")
                 
                 # Display results
                 for i, (doc, metadata, distance) in enumerate(zip(
@@ -281,6 +357,7 @@ def main():
                 )):
                     # Calculate similarity score (1 - distance for cosine similarity)
                     similarity = max(0, (1 - distance) * 100)
+                    similarity_class = get_similarity_class(similarity)
                     
                     st.markdown(f"""
                     <div class="news-card">
@@ -289,7 +366,7 @@ def main():
                             📰 {metadata.get('source', 'Unknown')} • 
                             📍 {metadata.get('city', 'Unknown')} • 
                             🏷️ {metadata.get('type', 'News')} •
-                            <span class="similarity-score">{similarity:.1f}% match</span>
+                            <span class="similarity-score {similarity_class}">{similarity:.1f}% match</span>
                         </div>
                         <div class="news-title">{metadata.get('title', 'No Title')}</div>
                         <div class="news-content">{doc[:400]}{'...' if len(doc) > 400 else ''}</div>
@@ -298,44 +375,77 @@ def main():
                     
                     # Read more option
                     with st.expander("📖 Read Full Article"):
-                        st.markdown(f"**Title:** {metadata.get('title', 'No Title')}")
-                        st.markdown(f"**Date:** {format_date(metadata.get('news_date', ''))}")
-                        st.markdown(f"**Source:** {metadata.get('source', 'Unknown')}")
-                        st.markdown(f"**City:** {metadata.get('city', 'Unknown')}")
-                        st.markdown(f"**Type:** {metadata.get('type', 'News')}")
-                        st.markdown("**Content:**")
+                        col1, col2 = st.columns([1, 1])
+                        
+                        with col1:
+                            st.markdown(f"**Title:** {metadata.get('title', 'No Title')}")
+                            st.markdown(f"**Date:** {format_date(metadata.get('news_date', ''))}")
+                            st.markdown(f"**Source:** {metadata.get('source', 'Unknown')}")
+                        
+                        with col2:
+                            st.markdown(f"**City:** {metadata.get('city', 'Unknown')}")
+                            st.markdown(f"**Type:** {metadata.get('type', 'News')}")
+                            st.markdown(f"**Similarity:** {similarity:.1f}%")
+                        
+                        st.markdown("**Full Content:**")
                         st.write(doc)
+                        
+                        # Quality indicator
+                        if similarity >= 80:
+                            st.success("🎯 Excellent match - highly relevant content")
+                        elif similarity >= 60:
+                            st.info("👍 Good match - relevant content")
+                        else:
+                            st.warning("⚠️ Fair match - somewhat relevant content")
                     
                     st.markdown("---")
             
             else:
-                st.warning("No articles found. Try different keywords or check if data is synced.")
+                st.warning(f"No articles found with ≥{MIN_SIMILARITY_THRESHOLD}% similarity. Try different keywords or check if data is synced.")
+                
+                # Suggestions for better results
+                st.markdown("""
+                **💡 Tips for better results:**
+                - Try broader terms: "court" instead of "court case"
+                - Use synonyms: "legal" instead of "lawsuit"
+                - Check different spellings or variations
+                - Ensure your data is synced from MySQL
+                """)
     
     elif query and not search_clicked:
         st.info("👆 Click 'Search' button to find articles")
     
     # Welcome message
     if not query:
-        st.markdown("""
+        st.markdown(f"""
         ### 🎯 How to Use
         
         1. **Enter your search query** in the search box above
         2. **Click Search** to find relevant news articles
-        3. **View results** with similarity scores showing relevance
-        4. **Expand articles** to read full content
+        3. **View results** with similarity scores (minimum {MIN_SIMILARITY_THRESHOLD}%)
+        4. **Expand articles** to read full content with quality indicators
         
         ### 🚀 Features
         
         - **Semantic Search**: Understands meaning, not just keywords
-        - **Smart Matching**: Finds related articles even with different words
+        - **Smart Filtering**: Only shows results ≥{MIN_SIMILARITY_THRESHOLD}% relevant
+        - **Quality Scoring**: Color-coded similarity indicators
         - **Fast Results**: Vector-based search for instant results
         - **Daily Updates**: Automatically syncs with your MySQL database
         
-        ### 📊 Search Tips
+        ### 📊 Search Quality Levels
+        
+        - **🎯 80%+ (Excellent)**: Perfect match, highly relevant
+        - **👍 60-79% (Good)**: Strong relevance, related concepts  
+        - **⚠️ 40-59% (Fair)**: Moderate relevance, tangential topics
+        - **❌ <40%**: Filtered out (not shown)
+        
+        ### 🔍 Search Tips
         
         - Use natural language: "court cases involving builders"
         - Try different phrasings: "legal issues" vs "court problems"
         - Be specific: "DLF Gurgaon construction" vs just "construction"
+        - Broader terms often work better than very specific ones
         """)
 
 if __name__ == "__main__":
