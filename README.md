@@ -175,24 +175,24 @@ The system understands context and meaning:
 - **Metadata Display**: Date, source, city, type information
 - **Admin Controls**: Database status and manual sync options
 
-## 📁 File Structure
+## 📁 Clean Project Structure
 
 ```
 /app/
-├── README.md                    # This file
+├── README.md                    # Complete documentation
 ├── requirements.txt             # Python dependencies
 ├── .env                        # Configuration file
-├── streamlit_app.py            # Main web application
+├── streamlit_app.py            # Main Streamlit application
 ├── sync_vectors.py             # MySQL to vector sync script
 ├── daily_sync.py               # Daily sync scheduler
-├── test_mysql_connection.py    # Connection testing tool
-├── create_demo_data.py         # Demo data generator
-├── run_streamlit.sh            # Startup script
-├── VECTOR_SETUP_GUIDE.md       # Detailed setup guide
+├── test_mysql_connection.py    # MySQL connection tester
+├── run_streamlit.sh            # Quick startup script
 ├── chroma_db/                  # Vector database (auto-created)
-├── sync_vectors.log            # Sync operation logs
-└── streamlit.log               # Application logs
+├── sync_vectors.log            # Sync logs (auto-created)
+└── streamlit.log               # App logs (auto-created)
 ```
+
+**Only 8 essential files + logs directory - clean and minimal!**
 
 ## ⚙️ Configuration Options
 
